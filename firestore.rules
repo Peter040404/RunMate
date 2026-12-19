@@ -1,0 +1,71 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    match /users/{userId} {
+      allow read, create, update, delete: if signedIn()
+        && request.auth.uid == userId;
+
+      match /runs/{runId} {
+        allow read, create, update, delete: if signedIn()
+          && request.auth.uid == userId;
+      }
+    }
+
+    match /running_events/{eventId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.organizerUid == request.auth.uid
+        && request.resource.data.participantUids is list
+        && request.auth.uid in request.resource.data.participantUids;
+
+      allow update: if signedIn() && (
+        (
+          resource.data.organizerUid == request.auth.uid
+          && request.resource.data.organizerUid == resource.data.organizerUid
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['participantUids', 'participantNames'])
+          && request.resource.data.organizerUid == resource.data.organizerUid
+          && request.resource.data.participantUids is list
+          && request.resource.data.participantNames is list
+          && request.resource.data.participantUids.size()
+            == request.resource.data.participantNames.size()
+          && request.resource.data.participantUids.size()
+            <= resource.data.maximumParticipants
+          && (
+            (
+              !(request.auth.uid in resource.data.participantUids)
+              && request.auth.uid in request.resource.data.participantUids
+              && request.resource.data.participantUids.size()
+                == resource.data.participantUids.size() + 1
+              && request.resource.data.participantUids
+                .removeAll([request.auth.uid]) == resource.data.participantUids
+              && request.resource.data.participantNames
+                .hasAll(resource.data.participantNames)
+            )
+            || (
+              request.auth.uid in resource.data.participantUids
+              && !(request.auth.uid in request.resource.data.participantUids)
+              && request.resource.data.participantUids.size()
+                == resource.data.participantUids.size() - 1
+              && resource.data.participantUids
+                .removeAll([request.auth.uid]) == request.resource.data.participantUids
+              && resource.data.participantNames
+                .hasAll(request.resource.data.participantNames)
+            )
+          )
+        )
+      );
+
+      allow delete: if signedIn()
+        && resource.data.organizerUid == request.auth.uid;
+    }
+  }
+}
